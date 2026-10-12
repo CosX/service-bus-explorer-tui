@@ -8,6 +8,8 @@ use crossterm::event::KeyCode;
 
 use super::buttons::{render_buttons, Button};
 
+use crate::body_format::pretty_print_body;
+
 use super::sanitize::{floor_char_boundary, sanitize_for_terminal, value_with_cursor};
 
 pub fn render_messages(frame: &mut Frame, app: &mut App, area: Rect) {
@@ -251,9 +253,9 @@ fn render_search_bar(frame: &mut Frame, app: &App, area: Rect, total_count: usiz
     } else {
         // Default hint bar
         let hint_text = if app.message_tab == MessageTab::DeadLetter {
-            "/=Filter  R=Resend Peeked  D=Delete Peeked  Enter/dbl-click=View  e=Edit & Resend"
+            "/=Filter  R=Resend Peeked  D=Delete Peeked  Enter/dbl-click=View  e=Edit & Resend  F3=Copy Msg  F4=Copy Body"
         } else {
-            "/=Filter  D=Delete Peeked  Enter/dbl-click=View  e=Edit & Resend"
+            "/=Filter  D=Delete Peeked  Enter/dbl-click=View  e=Edit & Resend  F3=Copy Msg  F4=Copy Body"
         };
         let hint = Paragraph::new(hint_text).style(Style::default().fg(Color::DarkGray));
         frame.render_widget(hint, area);
@@ -317,7 +319,7 @@ fn render_detail_readonly(frame: &mut Frame, app: &mut App, inner: Rect) {
     )
     .block(
         Block::default()
-            .title(" Properties (e = edit & resend · x = delete · f = format · z = select text · Esc = close) ")
+            .title(" Properties (e = edit & resend · x = delete · f = format · F3 = copy msg · z = select text · Esc = close) ")
             .borders(Borders::ALL)
             .border_style(Style::default().fg(Color::Yellow)),
     );
@@ -332,7 +334,7 @@ fn render_detail_readonly(frame: &mut Frame, app: &mut App, inner: Rect) {
     };
     let body_inner = Block::default()
         .title(format!(
-            " Body [{}] (f=toggle · z=select text · j/k scroll · Esc close) ",
+            " Body [{}] (f=toggle · F4=copy · z=select text · j/k scroll · Esc close) ",
             format_label
         ))
         .borders(Borders::ALL)
@@ -383,7 +385,7 @@ pub fn render_body_select(frame: &mut Frame, app: &mut App) {
     frame.render_widget(paragraph.scroll((app.detail_body_scroll, 0)), body_area);
 
     let footer = Paragraph::new(
-        " Select text with the mouse · ↑↓/PgUp/PgDn scroll · f raw/formatted · z/Esc back ",
+        " Select text with the mouse · F4 copy all · ↑↓/PgUp/PgDn scroll · f raw/formatted · z/Esc back ",
     )
     .style(Style::default().bg(Color::Blue).fg(Color::White));
     frame.render_widget(footer, footer_area);
@@ -581,48 +583,4 @@ fn render_detail_edit(frame: &mut Frame, app: &mut App, inner: Rect) {
         ],
         Alignment::Right,
     );
-}
-
-fn pretty_print_body(body: &str, raw: bool) -> String {
-    if raw {
-        return body.to_string();
-    }
-    // Try JSON first
-    if let Ok(val) = serde_json::from_str::<serde_json::Value>(body) {
-        if let Ok(pretty) = serde_json::to_string_pretty(&val) {
-            return pretty;
-        }
-    }
-    // Try XML
-    if body.trim_start().starts_with('<') {
-        if let Some(pretty) = pretty_print_xml(body) {
-            return pretty;
-        }
-    }
-    body.to_string()
-}
-
-fn pretty_print_xml(body: &str) -> Option<String> {
-    use quick_xml::events::Event;
-    use quick_xml::Reader;
-    use quick_xml::Writer;
-    use std::io::Cursor;
-
-    let mut reader = Reader::from_str(body);
-    let mut writer = Writer::new_with_indent(Cursor::new(Vec::new()), b' ', 2);
-
-    loop {
-        match reader.read_event() {
-            Ok(Event::Eof) => break,
-            Ok(event) => {
-                if writer.write_event(event).is_err() {
-                    return None;
-                }
-            }
-            Err(_) => return None,
-        }
-    }
-
-    let result = writer.into_inner().into_inner();
-    String::from_utf8(result).ok()
 }

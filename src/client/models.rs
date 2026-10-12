@@ -283,6 +283,76 @@ impl ReceivedMessage {
             ..Default::default()
         }
     }
+
+    /// The whole message as pretty JSON, for the clipboard.
+    ///
+    /// Nothing is re-encoded: a JSON body and JSON property literals are
+    /// embedded verbatim (same key order, same number spelling), other text
+    /// bodies become a JSON string, and a binary body is given as
+    /// `body_base64`. Lock token and source entity are left out.
+    pub fn to_clipboard_json(&self) -> Result<String, serde_json::Error> {
+        use serde_json::value::RawValue;
+        use serde_json::Value;
+
+        /// `text` itself if it is valid JSON, otherwise `text` as a JSON string.
+        fn verbatim(text: &str) -> Result<Box<RawValue>, serde_json::Error> {
+            match RawValue::from_string(text.trim().to_owned()) {
+                Ok(raw) => Ok(raw),
+                Err(_) => serde_json::value::to_raw_value(text),
+            }
+        }
+
+        let mut broker = serde_json::to_value(&self.broker_properties)?;
+        if let Value::Object(ref mut map) = broker {
+            map.retain(|_, v| !v.is_null());
+        }
+
+        /// Properties as a JSON object in wire order, values left as written.
+        struct Properties(Vec<(String, Box<RawValue>)>);
+        impl Serialize for Properties {
+            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                use serde::ser::SerializeMap;
+                let mut map = s.serialize_map(Some(self.0.len()))?;
+                for (name, value) in &self.0 {
+                    map.serialize_entry(name, value)?;
+                }
+                map.end()
+            }
+        }
+        let custom = Properties(
+            self.raw_custom_properties
+                .iter()
+                .map(|(name, literal)| Ok((name.clone(), verbatim(literal)?)))
+                .collect::<Result<_, serde_json::Error>>()?,
+        );
+
+        #[derive(Serialize)]
+        struct Export<'a> {
+            broker_properties: Value,
+            custom_properties: Properties,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            body: Option<&'a RawValue>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            body_base64: Option<String>,
+        }
+
+        let text_body = match std::str::from_utf8(&self.raw_body) {
+            Ok(text) => Some(verbatim(text)?),
+            Err(_) => None,
+        };
+        let body_base64 = if text_body.is_none() {
+            use base64::Engine;
+            Some(base64::engine::general_purpose::STANDARD.encode(&self.raw_body))
+        } else {
+            None
+        };
+        serde_json::to_string_pretty(&Export {
+            broker_properties: broker,
+            custom_properties: custom,
+            body: text_body.as_deref(),
+            body_base64,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -546,6 +616,59 @@ mod message_tests {
                 ("tenant".to_string(), "\"acme\"".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn clipboard_json_embeds_body_and_properties_verbatim() {
+        let props = BrokerProperties {
+            message_id: Some("msg-1".into()),
+            sequence_number: Some(42),
+            ..Default::default()
+        };
+        let msg = ReceivedMessage::new(
+            br#"{"z":1.10,"a":[1,2]}"#.to_vec(),
+            props,
+            vec![
+                ("retries".into(), "42".into()),
+                ("tenant".into(), "\"acme\"".into()),
+                ("big".into(), "12345678901234567890123".into()),
+            ],
+        );
+
+        let json = msg.to_clipboard_json().expect("serialize");
+        // Key order and number spelling survive: nothing was re-encoded.
+        assert!(json.contains(r#""body": {"z":1.10,"a":[1,2]}"#), "{json}");
+        assert!(json.contains(r#""big": 12345678901234567890123"#), "{json}");
+
+        let value: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
+        assert_eq!(value["broker_properties"]["MessageId"], "msg-1");
+        assert_eq!(value["broker_properties"]["SequenceNumber"], 42);
+        assert!(
+            value["broker_properties"].get("Label").is_none(),
+            "nulls dropped"
+        );
+        assert_eq!(
+            value["custom_properties"]["retries"], 42,
+            "numbers stay numbers"
+        );
+        assert_eq!(value["custom_properties"]["tenant"], "acme");
+        assert!(value.get("lock_token_uri").is_none());
+    }
+
+    #[test]
+    fn clipboard_json_quotes_plain_text_and_base64s_binary() {
+        let text =
+            ReceivedMessage::new(b"plain text".to_vec(), BrokerProperties::default(), vec![]);
+        let value: serde_json::Value =
+            serde_json::from_str(&text.to_clipboard_json().expect("text")).expect("json");
+        assert_eq!(value["body"], "plain text");
+
+        let binary =
+            ReceivedMessage::new(vec![0xff, 0x00, 0x7f], BrokerProperties::default(), vec![]);
+        let value: serde_json::Value =
+            serde_json::from_str(&binary.to_clipboard_json().expect("binary")).expect("json");
+        assert!(value.get("body").is_none());
+        assert_eq!(value["body_base64"], "/wB/");
     }
 
     #[test]

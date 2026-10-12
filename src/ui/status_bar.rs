@@ -12,6 +12,15 @@ pub fn render_status_bar(frame: &mut Frame, app: &App, area: Rect) {
     };
 
     let left = Span::styled(format!(" {} ", app.status_message), style);
+    let toast_text = app
+        .status_toast
+        .as_ref()
+        .map(|t| format!(" {} ", t.text))
+        .unwrap_or_default();
+    let toast = Span::styled(
+        toast_text.as_str(),
+        Style::default().bg(Color::Green).fg(Color::Black),
+    );
 
     // Auto-refresh countdown indicator
     let refresh_indicator = if app.auto_refresh_enabled
@@ -48,14 +57,16 @@ pub fn render_status_bar(frame: &mut Frame, app: &App, area: Rect) {
         Style::default().bg(Color::DarkGray).fg(Color::Gray),
     );
 
-    let used = app.status_message.len() as u16
+    let used = app.status_message.chars().count() as u16
         + 2 // left padding
+        + toast_text.chars().count() as u16
         + refresh_indicator.len() as u16
         + right_text.len() as u16
         + 12; // right padding + " | ? Help "
 
     let bar = Line::from(vec![
         left,
+        toast,
         refresh_span,
         Span::styled(
             " ".repeat(area.width.saturating_sub(used) as usize),

@@ -258,6 +258,8 @@ The copied message preserves all custom properties and metadata while allowing y
 | `Enter`          | View message detail                      |
 | `Esc`            | Close detail view                        |
 | `z`              | Full-screen body for mouse text selection (in detail view) |
+| `F3`             | Copy selected message (props + body) as JSON |
+| `F4`             | Copy selected message body as shown (follows `f`) |
 | `x`              | Delete selected message (with confirmation) |
 | `e`              | Edit & resend message (inline WYSIWYG)   |
 | `C` (shift)      | Copy message to different connection     |

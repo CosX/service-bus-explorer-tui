@@ -695,6 +695,10 @@ fn handle_message_input(app: &mut App, key: KeyEvent) {
             app.body_raw_mode = !app.body_raw_mode;
             app.detail_body_scroll = 0;
         }
+        // F3 = copy the message (properties + body) as JSON
+        KeyCode::F(3) => copy_message(app, CopyMode::Message),
+        // F4 = copy the body as shown (formatted or raw)
+        KeyCode::F(4) => copy_message(app, CopyMode::Body),
         _ => {}
     }
 }
@@ -726,7 +730,70 @@ fn handle_body_select_input(app: &mut App, key: KeyEvent) {
             app.body_raw_mode = !app.body_raw_mode;
             app.detail_body_scroll = 0;
         }
+        KeyCode::F(3) => copy_message(app, CopyMode::Message),
+        KeyCode::F(4) => copy_message(app, CopyMode::Body),
         _ => {}
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CopyMode {
+    /// Properties and body as JSON.
+    Message,
+    /// The body as the detail view shows it.
+    Body,
+}
+
+/// The message on screen: the open detail view, else the selected row.
+fn message_on_screen(app: &App) -> Option<&crate::client::models::ReceivedMessage> {
+    if let Some(msg) = app.selected_message_detail.as_ref() {
+        return Some(msg);
+    }
+    let index = *app.message_filtered_indices.get(app.message_selected)?;
+    match app.message_tab {
+        MessageTab::Messages => app.messages.get(index),
+        MessageTab::DeadLetter => app.dlq_messages.get(index),
+    }
+}
+
+/// The text F3/F4 put on the clipboard. Always paste-safe: message content is
+/// untrusted, and a pasted control character can run a shell command.
+fn copy_text_for(app: &App, mode: CopyMode) -> Result<String, String> {
+    let msg = message_on_screen(app).ok_or("No message selected")?;
+    let text = match mode {
+        CopyMode::Message => msg
+            .to_clipboard_json()
+            .map_err(|e| format!("Could not serialize message: {e}"))?,
+        CopyMode::Body if !msg.body_is_text() => {
+            return Err("Body is binary; F3 copies it as base64".into());
+        }
+        CopyMode::Body => crate::body_format::pretty_print_body(&msg.body, app.body_raw_mode),
+    };
+    Ok(crate::clipboard::paste_safe(&text))
+}
+
+fn copy_message(app: &mut App, mode: CopyMode) {
+    let text = match copy_text_for(app, mode) {
+        Ok(text) => text,
+        Err(e) => {
+            app.set_toast(e, 5);
+            return;
+        }
+    };
+    let what = match mode {
+        CopyMode::Message => "message",
+        CopyMode::Body => "body",
+    };
+    match crate::clipboard::copy_text(&text) {
+        Ok(crate::clipboard::CopyOutcome::Native) => {
+            app.set_toast(format!("Copied {what} ({} bytes)", text.len()), 5);
+        }
+        // OSC 52 is fire-and-forget: say what happened, not that it worked.
+        Ok(crate::clipboard::CopyOutcome::Terminal) => app.set_toast(
+            format!("Sent {what} to the terminal clipboard (OSC 52); paste to check"),
+            8,
+        ),
+        Err(e) => app.set_error(format!("Copy failed: {e}")),
     }
 }
 
@@ -952,5 +1019,68 @@ mod tests {
         app.focus = FocusPanel::Messages;
         handle_key(&mut app, press(KeyCode::Char('z')));
         assert!(!app.body_select_mode);
+    }
+
+    fn app_with_peeked(bodies: &[&[u8]]) -> App {
+        use crate::client::models::{BrokerProperties, ReceivedMessage};
+        let mut app = App::new();
+        app.focus = FocusPanel::Messages;
+        app.messages = bodies
+            .iter()
+            .map(|b| ReceivedMessage::new(b.to_vec(), BrokerProperties::default(), vec![]))
+            .collect();
+        app.message_filtered_indices = (0..app.messages.len()).collect();
+        app
+    }
+
+    #[test]
+    fn copy_takes_the_selected_row_or_the_open_detail() {
+        let mut app = app_with_peeked(&[b"first", b"second"]);
+        app.message_selected = 1;
+        assert_eq!(copy_text_for(&app, CopyMode::Body).as_deref(), Ok("second"));
+
+        app.selected_message_detail = Some(app.messages[0].clone());
+        assert_eq!(
+            copy_text_for(&app, CopyMode::Body).as_deref(),
+            Ok("first"),
+            "the open detail view is what the user is looking at"
+        );
+    }
+
+    #[test]
+    fn body_copy_follows_raw_toggle_and_is_paste_safe() {
+        let mut app = app_with_peeked(&[br#"{"a":1}"#, b"echo hi\rrm -rf ~\x1b[2J"]);
+        assert_eq!(
+            copy_text_for(&app, CopyMode::Body).as_deref(),
+            Ok("{\n  \"a\": 1\n}")
+        );
+        app.body_raw_mode = true;
+        assert_eq!(
+            copy_text_for(&app, CopyMode::Body).as_deref(),
+            Ok(r#"{"a":1}"#)
+        );
+
+        app.message_selected = 1;
+        assert_eq!(
+            copy_text_for(&app, CopyMode::Body).as_deref(),
+            Ok("echo hirm -rf ~[2J"),
+            "no carriage return or escape reaches the clipboard"
+        );
+    }
+
+    #[test]
+    fn binary_body_is_refused_for_body_copy() {
+        let app = app_with_peeked(&[&[0xff, 0xfe]]);
+        assert!(copy_text_for(&app, CopyMode::Body).is_err());
+        assert!(copy_text_for(&app, CopyMode::Message).is_ok());
+    }
+
+    #[test]
+    fn copy_without_messages_reports_nothing_selected() {
+        let app = App::new();
+        assert_eq!(
+            copy_text_for(&app, CopyMode::Message),
+            Err("No message selected".to_string())
+        );
     }
 }

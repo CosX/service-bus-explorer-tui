@@ -32,6 +32,8 @@ Azure returns inconsistent ATOM feed schemas. Parsing in `management.rs` uses ra
 src/
 ├── main.rs              # Entry point, terminal setup + panic hook, event loop
 ├── mouse.rs             # Hit map + mouse handling (clicks replayed as keys)
+├── clipboard.rs         # System clipboard (arboard) with OSC 52 fallback; paste_safe()
+├── body_format.rs       # JSON/XML pretty-printing shared by detail view and copy
 ├── commands.rs          # Command dispatch → spawned Azure operations
 ├── bg_events.rs         # Applies BgEvent results to App state
 ├── loaders.rs           # Tree refresh, detail pane, metrics (with backoff), ARM resource ID
@@ -94,6 +96,8 @@ Removing or resending specific messages (`x`, `D`, `R`, edit-resend) scans the e
 ### Mouse
 Renderers register clickable areas in `app.hits` (`mouse::HitMap`) every frame: panels, tree rows (plus the ▶/▼ expander), message rows and tabs, dialog list rows, form fields, and buttons (`ui/buttons.rs`). `mouse::handle` finds the topmost target under the pointer; while a dialog is open only targets registered after `hits.begin_dialog()` count. Clicks that mean a key (buttons, double-click to open, tabs) are replayed through `event::handle_key`, so mouse and keyboard share one code path. When adding a list, form or button, register it with `app.hits` after rendering it (use the widget state's `offset()` for scrolled lists).
 
+**Copy (F3/F4):** copies the message on screen (open detail, else selected row). F3 exports JSON via `ReceivedMessage::to_clipboard_json()`, embedding the body and property literals verbatim (binary bodies as `body_base64`); F4 copies the body as displayed. Both pass through `clipboard::paste_safe()` (message content is untrusted). OSC 52 fallback is unacknowledged, so its toast says "sent", not "copied". Toasts (`app.set_toast`) are separate from `status_message` and never alter it.
+
 **Text selection:** `z` in message detail sets `app.body_select_mode`: `layout::render` draws only the body (no borders/panels, no hits) and `main.rs` releases mouse capture so the terminal's own drag-select copies just the body. Keys go to `event::handle_body_select_input` until `z`/`Esc`/`q`.
 
 ### Input Routing Priority
@@ -109,7 +113,7 @@ Forms use `input_fields: Vec<(String, String)>` with index-based field navigatio
 
 ### Keybindings (actual, not README)
 **Tree panel:** `j/k` nav, `h/l` collapse/expand, `g/G` jump, `r/F5` refresh, `s` send, `p` peek (prompts count), `d` peek DLQ, `n` create entity, `x` delete entity, `P` clear options (on a Queues/Topics folder node it batches across every queue/topic, with a second confirm)
-**Messages panel:** `j/k` nav, `Enter` view detail, `Esc` close detail, `z` full-screen body for text selection, `1/2` switch tabs, `e` inline edit & resend, `R` bulk resend DLQ, `D` bulk delete
+**Messages panel:** `j/k` nav, `Enter` view detail, `Esc` close detail, `z` full-screen body for text selection, `F3` copy message (props + body) as JSON, `F4` copy body, `1/2` switch tabs, `e` inline edit & resend, `R` bulk resend DLQ, `D` bulk delete
 **Metrics:** `m` toggle metrics on/off, `M` cycle time window (1h/6h/24h/7d), `V` open metrics detail overlay (braille line charts for all 5 metrics)
 **Note:** `x` deletes entities (not `d`); `d` peeks DLQ from tree
 

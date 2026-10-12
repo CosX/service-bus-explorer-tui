@@ -1,7 +1,9 @@
 mod app;
 mod bg_events;
+mod body_format;
 mod bulk_ops;
 mod client;
+mod clipboard;
 mod commands;
 mod config;
 mod event;
@@ -165,6 +167,9 @@ async fn run_app(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> anyho
         if !event::handle_events(&mut app)? || !app.running {
             break;
         }
+
+        // Clear ephemeral toast statuses (e.g. clipboard confirmation)
+        app.tick_status();
 
         // ──────── Results from background tasks ────────
         while let Ok(event) = app.bg_rx.try_recv() {

@@ -70,6 +70,8 @@ pub fn render_help(frame: &mut Frame, app: &mut App) {
         Line::from("  1/2            Switch Messages/DLQ tab"),
         Line::from("  Enter          View message detail"),
         Line::from("  Esc            Close message detail"),
+        Line::from("  F3             Copy message (props + body) as JSON"),
+        Line::from("  F4             Copy body as shown (follows f raw/formatted)"),
         Line::from("  f              Toggle raw/formatted body (JSON/XML)"),
         Line::from("  z              Full-screen body for mouse text selection"),
         Line::from(""),

@@ -1,7 +1,7 @@
 use ratatui::widgets::{ListState, TableState};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
 use crate::client::models::*;
@@ -310,6 +310,13 @@ pub enum MessageTab {
 }
 
 /// Central application state.
+/// A temporary notice in the status bar.
+#[derive(Debug, Clone)]
+pub struct Toast {
+    pub text: String,
+    pub expires_at: Instant,
+}
+
 pub struct App {
     pub running: bool,
     pub config: AppConfig,
@@ -347,6 +354,9 @@ pub struct App {
     pub modal: ActiveModal,
     pub status_message: String,
     pub status_is_error: bool,
+    /// Short-lived notice shown after the status (e.g. a clipboard copy).
+    /// Kept apart from `status_message` so it never alters or restores it.
+    pub status_toast: Option<Toast>,
 
     // Modal input buffers
     pub input_buffer: String,
@@ -556,6 +566,7 @@ impl App {
             modal: ActiveModal::None,
             status_message: String::from("Press 'c' to connect, '?' for help"),
             status_is_error: false,
+            status_toast: None,
             input_buffer: String::new(),
             input_cursor: 0,
             input_fields: Vec::new(),
@@ -612,9 +623,29 @@ impl App {
         self.status_is_error = false;
     }
 
+    /// Show `msg` after the status for `secs` seconds. Replaces any earlier
+    /// toast; the status itself (text and error styling) is left alone.
+    pub fn set_toast(&mut self, msg: impl Into<String>, secs: u64) {
+        self.status_toast = Some(Toast {
+            text: msg.into(),
+            expires_at: Instant::now() + Duration::from_secs(secs),
+        });
+    }
+
     pub fn set_error(&mut self, msg: impl Into<String>) {
         self.status_message = msg.into();
         self.status_is_error = true;
+    }
+
+    /// Drop the toast once it has expired.
+    pub fn tick_status(&mut self) {
+        if self
+            .status_toast
+            .as_ref()
+            .is_some_and(|t| Instant::now() >= t.expires_at)
+        {
+            self.status_toast = None;
+        }
     }
 
     /// Persist the config, reporting (not swallowing) a failure.
@@ -1374,6 +1405,7 @@ pub async fn build_tree(
 mod tests {
     use super::*;
     use crate::client::models::{BrokerProperties, ReceivedMessage};
+    use std::time::{Duration, Instant};
 
     #[test]
     fn edited_resend_keeps_unchanged_property_types() {
@@ -1466,6 +1498,59 @@ mod tests {
     fn last_refresh_is_none_on_new_app() {
         let app = App::new();
         assert!(app.last_refresh.is_none());
+    }
+
+    #[test]
+    fn toast_leaves_status_and_error_styling_alone() {
+        let mut app = App::new();
+        app.set_error("Failed to peek: 401");
+        app.set_toast("Copied body", 5);
+
+        assert_eq!(app.status_message, "Failed to peek: 401");
+        assert!(
+            app.status_is_error,
+            "error stays an error while the toast shows"
+        );
+        assert_eq!(
+            app.status_toast.as_ref().map(|t| t.text.as_str()),
+            Some("Copied body")
+        );
+    }
+
+    #[test]
+    fn newer_toast_replaces_older_one() {
+        let mut app = App::new();
+        app.set_toast("First copy", 5);
+        app.set_toast("Second copy", 5);
+        assert_eq!(
+            app.status_toast.as_ref().map(|t| t.text.as_str()),
+            Some("Second copy")
+        );
+    }
+
+    #[test]
+    fn expired_toast_is_dropped_without_touching_newer_status() {
+        let mut app = App::new();
+        app.set_status("Peeked 3 messages");
+        app.set_toast("Copied body", 5);
+        // Status changes while the toast is up, even by direct assignment.
+        app.status_message = "Purged 120 messages".into();
+        if let Some(t) = app.status_toast.as_mut() {
+            t.expires_at = Instant::now() - Duration::from_secs(1);
+        }
+
+        app.tick_status();
+
+        assert!(app.status_toast.is_none());
+        assert_eq!(app.status_message, "Purged 120 messages");
+    }
+
+    #[test]
+    fn unexpired_toast_survives_a_tick() {
+        let mut app = App::new();
+        app.set_toast("Copied", 5);
+        app.tick_status();
+        assert!(app.status_toast.is_some());
     }
 
     #[test]
