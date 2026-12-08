@@ -17,6 +17,12 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     let size = frame.area();
     app.hits.clear();
 
+    // Text-selection view: the body alone, nothing clickable.
+    if app.body_select_mode && app.selected_message_detail.is_some() {
+        super::messages::render_body_select(frame, app);
+        return;
+    }
+
     // Main layout: [status bar] [body] [keyhints]
     let outer = Layout::default()
         .direction(Direction::Vertical)
@@ -87,5 +93,42 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     // Render metrics detail overlay
     if app.modal == ActiveModal::MetricsDetail {
         render_metrics_detail(frame, app);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::client::models::{BrokerProperties, ReceivedMessage};
+    use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
+
+    #[test]
+    fn body_select_view_shows_only_the_body() {
+        let mut app = App::new();
+        app.selected_message_detail = Some(ReceivedMessage::new(
+            b"hello body".to_vec(),
+            BrokerProperties::default(),
+            vec![],
+        ));
+        app.body_select_mode = true;
+
+        let mut terminal = Terminal::new(TestBackend::new(40, 6)).expect("terminal");
+        terminal.draw(|f| render(f, &mut app)).expect("draw");
+        let buffer = terminal.backend().buffer();
+
+        let row = |y: u16| -> String {
+            (0..buffer.area.width)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect()
+        };
+        assert_eq!(row(0).trim_end(), "hello body", "body starts at column 0");
+        for y in 1..buffer.area.height - 1 {
+            assert_eq!(row(y).trim(), "", "nothing else beside or below the body");
+        }
+        assert!(
+            app.hits.is_empty(),
+            "no click targets in the selection view"
+        );
     }
 }

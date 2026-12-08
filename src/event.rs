@@ -38,6 +38,12 @@ pub fn handle_key(app: &mut App, key: KeyEvent) -> bool {
         return app.running;
     }
 
+    // The text-selection view owns the keyboard until it is closed.
+    if app.body_select_mode {
+        handle_body_select_input(app, key);
+        return app.running;
+    }
+
     // If a modal is open, route to modal handler
     if app.modal != ActiveModal::None {
         event_modal::handle_modal_input(app, key);
@@ -679,8 +685,44 @@ fn handle_message_input(app: &mut App, key: KeyEvent) {
                 app.clear_message_filter();
             }
         }
+        // z = Full-screen body for terminal text selection
+        KeyCode::Char('z') if app.selected_message_detail.is_some() => {
+            app.body_select_mode = true;
+            app.detail_body_scroll = 0;
+        }
         // f = Toggle raw/formatted body
         KeyCode::Char('f') if app.selected_message_detail.is_some() => {
+            app.body_raw_mode = !app.body_raw_mode;
+            app.detail_body_scroll = 0;
+        }
+        _ => {}
+    }
+}
+
+/// Keys in the full-screen body view. Only scrolling, the raw/formatted
+/// toggle and leaving; everything else is ignored so nothing happens unseen.
+fn handle_body_select_input(app: &mut App, key: KeyEvent) {
+    const PAGE: u16 = 10;
+    match key.code {
+        KeyCode::Esc | KeyCode::Char('z') | KeyCode::Char('q') => {
+            app.body_select_mode = false;
+            app.detail_body_scroll = 0;
+        }
+        KeyCode::Char('c') if key.modifiers == KeyModifiers::CONTROL => {
+            app.running = false;
+        }
+        KeyCode::Up | KeyCode::Char('k') => {
+            app.detail_body_scroll = app.detail_body_scroll.saturating_sub(1);
+        }
+        KeyCode::Down | KeyCode::Char('j') => {
+            app.detail_body_scroll = app.detail_body_scroll.saturating_add(1);
+        }
+        KeyCode::PageUp => app.detail_body_scroll = app.detail_body_scroll.saturating_sub(PAGE),
+        KeyCode::PageDown => app.detail_body_scroll = app.detail_body_scroll.saturating_add(PAGE),
+        KeyCode::Home | KeyCode::Char('g') => app.detail_body_scroll = 0,
+        // Clamped to the last page by the renderer.
+        KeyCode::End | KeyCode::Char('G') => app.detail_body_scroll = u16::MAX,
+        KeyCode::Char('f') => {
             app.body_raw_mode = !app.body_raw_mode;
             app.detail_body_scroll = 0;
         }
@@ -855,5 +897,60 @@ mod tests {
         // last_refresh should NOT be set when blocked
         assert!(app.last_refresh.is_none());
         assert_eq!(app.status_message, BG_BUSY_MSG);
+    }
+
+    fn app_viewing_message() -> App {
+        use crate::client::models::{BrokerProperties, ReceivedMessage};
+        let mut app = App::new();
+        app.focus = FocusPanel::Messages;
+        app.selected_message_detail = Some(ReceivedMessage::new(
+            b"{\"a\":1}".to_vec(),
+            BrokerProperties::default(),
+            vec![],
+        ));
+        app
+    }
+
+    #[test]
+    fn z_opens_body_select_view_and_esc_returns_to_detail() {
+        let mut app = app_viewing_message();
+        handle_key(&mut app, press(KeyCode::Char('z')));
+        assert!(app.body_select_mode);
+
+        handle_key(&mut app, press(KeyCode::Esc));
+        assert!(!app.body_select_mode);
+        assert!(
+            app.selected_message_detail.is_some(),
+            "Esc leaves the selection view, not the message"
+        );
+    }
+
+    #[test]
+    fn body_select_view_swallows_other_keys() {
+        let mut app = app_viewing_message();
+        app.body_select_mode = true;
+        let focus = app.focus;
+
+        handle_key(&mut app, press(KeyCode::Tab));
+        handle_key(&mut app, press(KeyCode::Char('?')));
+        assert!(app.body_select_mode);
+        assert_eq!(app.focus, focus);
+        assert_eq!(app.modal, ActiveModal::None);
+
+        handle_key(&mut app, press(KeyCode::PageDown));
+        assert_eq!(app.detail_body_scroll, 10);
+        assert!(
+            handle_key(&mut app, press(KeyCode::Char('q'))),
+            "q closes the view, not the app"
+        );
+        assert!(!app.body_select_mode);
+    }
+
+    #[test]
+    fn z_without_open_message_does_nothing() {
+        let mut app = App::new();
+        app.focus = FocusPanel::Messages;
+        handle_key(&mut app, press(KeyCode::Char('z')));
+        assert!(!app.body_select_mode);
     }
 }

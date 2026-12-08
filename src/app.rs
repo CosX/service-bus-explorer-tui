@@ -384,6 +384,9 @@ pub struct App {
     pub detail_body_scroll: u16,
     /// When true, show message body as raw text (no JSON/XML formatting).
     pub body_raw_mode: bool,
+    /// Full-screen, border-less body view so the terminal's own text selection
+    /// picks up only the body. Mouse capture is released while it is open.
+    pub body_select_mode: bool,
 
     // Message search/filter
     pub message_search_query: String,
@@ -574,6 +577,7 @@ impl App {
             message_table_state: TableState::default(),
             detail_body_scroll: 0,
             body_raw_mode: false,
+            body_select_mode: false,
             message_search_query: String::new(),
             message_search_active: false,
             message_search_cursor: 0,

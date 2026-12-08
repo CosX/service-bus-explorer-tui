@@ -317,7 +317,7 @@ fn render_detail_readonly(frame: &mut Frame, app: &mut App, inner: Rect) {
     )
     .block(
         Block::default()
-            .title(" Properties (e = edit & resend · x = delete · f = format · Esc = close) ")
+            .title(" Properties (e = edit & resend · x = delete · f = format · z = select text · Esc = close) ")
             .borders(Borders::ALL)
             .border_style(Style::default().fg(Color::Yellow)),
     );
@@ -332,7 +332,7 @@ fn render_detail_readonly(frame: &mut Frame, app: &mut App, inner: Rect) {
     };
     let body_inner = Block::default()
         .title(format!(
-            " Body [{}] (f=toggle · j/k scroll · Esc close) ",
+            " Body [{}] (f=toggle · z=select text · j/k scroll · Esc close) ",
             format_label
         ))
         .borders(Borders::ALL)
@@ -351,6 +351,42 @@ fn render_detail_readonly(frame: &mut Frame, app: &mut App, inner: Rect) {
         .wrap(Wrap { trim: false })
         .scroll((app.detail_body_scroll, 0));
     frame.render_widget(body_widget, detail_layout[1]);
+}
+
+/// Full-screen body with no borders or other panels, so selecting text with
+/// the mouse copies only the body. Mouse capture is off while this is shown.
+pub fn render_body_select(frame: &mut Frame, app: &mut App) {
+    let area = frame.area();
+    frame.render_widget(Clear, area);
+    let Some(msg) = app.selected_message_detail.as_ref() else {
+        return;
+    };
+
+    let body = sanitize_for_terminal(&pretty_print_body(&msg.body, app.body_raw_mode), true);
+    let footer_height = 1.min(area.height);
+    let body_area = Rect {
+        height: area.height - footer_height,
+        ..area
+    };
+    let footer_area = Rect {
+        y: area.y + body_area.height,
+        height: footer_height,
+        ..area
+    };
+
+    // Clamp scroll against the wrapped height so the last page stays reachable.
+    let paragraph = Paragraph::new(body).wrap(Wrap { trim: false });
+    let total = paragraph.line_count(body_area.width) as u16;
+    app.detail_body_scroll = app
+        .detail_body_scroll
+        .min(total.saturating_sub(body_area.height));
+    frame.render_widget(paragraph.scroll((app.detail_body_scroll, 0)), body_area);
+
+    let footer = Paragraph::new(
+        " Select text with the mouse · ↑↓/PgUp/PgDn scroll · f raw/formatted · z/Esc back ",
+    )
+    .style(Style::default().bg(Color::Blue).fg(Color::White));
+    frame.render_widget(footer, footer_area);
 }
 
 /// WYSIWYG inline edit view — fields 1..N at top, body (field 0) at bottom.

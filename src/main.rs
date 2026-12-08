@@ -139,7 +139,25 @@ async fn run_app(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> anyho
     let mut needs_refresh = false;
     let mut detail_selection = DetailSelection::Settled(usize::MAX);
 
+    // Mouse capture is on except in the body text-selection view, where the
+    // terminal must handle drags itself.
+    let mut mouse_captured = true;
+
     loop {
+        // Leave the view if the message it shows went away.
+        if app.selected_message_detail.is_none() {
+            app.body_select_mode = false;
+        }
+        let want_capture = !app.body_select_mode;
+        if want_capture != mouse_captured {
+            if want_capture {
+                execute!(terminal.backend_mut(), EnableMouseCapture)?;
+            } else {
+                execute!(terminal.backend_mut(), DisableMouseCapture)?;
+            }
+            mouse_captured = want_capture;
+        }
+
         terminal.draw(|frame| {
             ui::layout::render(frame, &mut app);
         })?;

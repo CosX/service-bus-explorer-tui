@@ -61,6 +61,11 @@ impl HitMap {
         self.drawing_dialog = false;
     }
 
+    #[cfg(test)]
+    pub fn is_empty(&self) -> bool {
+        self.hits.is_empty()
+    }
+
     /// Everything registered from now on belongs to the open dialog.
     pub fn begin_dialog(&mut self) {
         self.drawing_dialog = true;
@@ -139,6 +144,10 @@ fn key(code: KeyCode) -> KeyEvent {
 
 /// Apply one mouse event.
 pub fn handle(app: &mut App, event: MouseEvent) {
+    // Capture is released in the text-selection view; ignore any stragglers.
+    if app.body_select_mode {
+        return;
+    }
     let dialog_open = app.modal != ActiveModal::None;
     match event.kind {
         MouseEventKind::Down(MouseButton::Left) => {

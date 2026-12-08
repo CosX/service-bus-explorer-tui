@@ -29,6 +29,10 @@ pub fn render_help(frame: &mut Frame, app: &mut App) {
         Line::from("  Click ▶/▼      Expand/Collapse"),
         Line::from("  Wheel          Scroll list or message body"),
         Line::from("  Shift+drag     Select text (Option+drag in some macOS terminals)"),
+        Line::from(Span::styled(
+            "                 (z in message detail: select only the body)",
+            Style::default().fg(Color::DarkGray),
+        )),
         Line::from(""),
         Line::from(vec![Span::styled(
             "  Connection",
@@ -67,6 +71,7 @@ pub fn render_help(frame: &mut Frame, app: &mut App) {
         Line::from("  Enter          View message detail"),
         Line::from("  Esc            Close message detail"),
         Line::from("  f              Toggle raw/formatted body (JSON/XML)"),
+        Line::from("  z              Full-screen body for mouse text selection"),
         Line::from(""),
         Line::from(vec![Span::styled(
             "  Bulk Operations (Messages panel)",

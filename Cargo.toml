@@ -26,7 +26,7 @@ vendored-tls = ["dep:openssl-sys"]
 openssl-sys = { version = "0.9", features = ["vendored"], optional = true }
 
 # TUI
-ratatui = "0.30"
+ratatui = { version = "0.30", features = ["unstable-rendered-line-info"] }
 crossterm = "0.29"
 
 # Async runtime
